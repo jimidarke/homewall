@@ -1,0 +1,9 @@
+[Unit]
+Description=HAku stream watch: restart an HLS remux whose clip lengths collapsed
+After=go2rtc.service
+
+[Service]
+Type=oneshot
+# Root, to restart units. The script lives in root-owned /usr/local/sbin, not in
+# /opt/stream, which the media user can write to.
+ExecStart=/usr/local/sbin/haku-stream-watch

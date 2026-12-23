@@ -40,6 +40,8 @@ Three services on nserver (`192.0.2.20`) turn the NVR's HDMI-out (via a USB capt
 | `haku-hls@.service` | `/etc/systemd/system/haku-hls@.service` | Templated ffmpeg remux, one instance per camera (`@front`, `@front_steps`, `@yard`, `@side`, `@backyard`) |
 | `haku-discovery.py` | `/opt/stream/haku-discovery.py` | SSDP responder + capability JSON + HLS file server (stdlib-only Python) |
 | `haku-discovery.service` | `/etc/systemd/system/haku-discovery.service` | Discovery unit |
+| `haku-stream-watch.py` | `/usr/local/sbin/haku-stream-watch` | Restarts a remux whose clip lengths collapsed to ~0 s after a source timestamp jump (ffmpeg keeps running, so `Restart=` never fires) |
+| `haku-stream-watch.service`, `.timer` | `/etc/systemd/system/` | Runs it every minute; restarts are logged in `journalctl -u haku-stream-watch` |
 
 The go2rtc binary is `/usr/local/bin/go2rtc`, a static x86_64 build from the GitHub releases (1.9.14 on nserver). QSV on nserver's Ice Lake GPU under Ubuntu 24.04 needs `libmfx1` (not `libmfx-gen1.2`), installed by hand.
 
@@ -122,7 +124,7 @@ Deploy is a manual copy. Diff each deployed file against the repo first (`md5sum
 ```bash
 # from the repo root, with SSH to nserver
 scp stream/go2rtc.yaml stream/go2rtc.service stream/haku-hls.service stream/haku-hls@.service \
-    stream/haku-discovery.py stream/haku-discovery.service root@nserver:/tmp/
+    stream/haku-discovery.py stream/haku-discovery.service stream/haku-stream-watch.* root@nserver:/tmp/
 
 ssh root@nserver bash -se <<'EOF'
 set -euo pipefail
@@ -161,6 +163,8 @@ install -m 0644 /tmp/haku-hls.service        /etc/systemd/system/haku-hls.servic
 install -m 0644 /tmp/haku-hls@.service       /etc/systemd/system/haku-hls@.service
 install -m 0755 /tmp/haku-discovery.py       /opt/stream/haku-discovery.py
 install -m 0644 /tmp/haku-discovery.service  /etc/systemd/system/haku-discovery.service
+install -m 0755 /tmp/haku-stream-watch.py    /usr/local/sbin/haku-stream-watch
+install -m 0644 /tmp/haku-stream-watch.service /tmp/haku-stream-watch.timer /etc/systemd/system/
 chown -R media:media /opt/stream
 
 # 5. Legacy mjpg_streamer off (go2rtc.service also Conflicts= it)
@@ -169,7 +173,7 @@ systemctl disable sendHDMI.service || true
 
 # 6. Bring up the pipeline: mosaic + one HLS remux per camera
 systemctl daemon-reload
-systemctl enable --now go2rtc.service haku-hls.service haku-discovery.service
+systemctl enable --now go2rtc.service haku-hls.service haku-discovery.service haku-stream-watch.timer
 systemctl enable --now haku-hls@front.service haku-hls@front_steps.service haku-hls@yard.service \
                        haku-hls@side.service
 
@@ -208,8 +212,8 @@ The legacy `sendHDMI.service` unit (mjpg_streamer on `:8090`) is left installed,
 
 ```bash
 ssh root@nserver
-systemctl stop go2rtc.service haku-hls.service haku-discovery.service 'haku-hls@*.service'
-systemctl disable go2rtc.service haku-hls.service haku-discovery.service \
+systemctl stop haku-stream-watch.timer go2rtc.service haku-hls.service haku-discovery.service 'haku-hls@*.service'
+systemctl disable haku-stream-watch.timer go2rtc.service haku-hls.service haku-discovery.service \
   haku-hls@front.service haku-hls@front_steps.service haku-hls@yard.service haku-hls@side.service
 systemctl enable --now sendHDMI.service
 # HA's camera.camerafeed picks the old MJPEG up again.
